@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/">
+        <file>AppIcon.png</file>
+        <file>FlooCastHeader.png</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=FlooCatch
+Comment=Flairmesh FlooCatch receiver
+Exec=FlooCatchLinux
+Icon=flairmesh-floocatch
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupNotify=true
