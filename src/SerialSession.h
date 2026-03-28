@@ -107,5 +107,6 @@ private:
     bool m_selectionSyncInFlight = false;
     bool m_scanRecoveryInFlight = false;
     bool m_startupSyncProbePending = false;
+    bool m_lastQuerySyncWasIdle = false;
     int m_nextPinPromptId = 1;
 };

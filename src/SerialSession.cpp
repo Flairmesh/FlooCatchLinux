@@ -346,6 +346,7 @@ void SerialSession::resetParsedState() {
     m_scanRecoveryInFlight = false;
     m_autoScanTimer.stop();
     m_selectionTimeoutTimer.stop();
+    m_lastQuerySyncWasIdle = false;
     emit pinRequestCleared();
     stopAudioLoop();
     emit stateChanged();
@@ -386,6 +387,14 @@ void SerialSession::handleLine(const QString &text) {
     appendLog(QString("RX: %1").arg(text));
     if (text == "BI=05" || text == "BI=03") {
         m_autoScanRequested = false;
+        if (text == "BI=05" && m_lastCommand == "BI=00" && m_scanRecoveryInFlight) {
+            appendLog("Receiver reported scan stop complete. Restarting scan.");
+            QTimer::singleShot(150, this, [this]() {
+                sendPresetScanStart();
+                m_scanRecoveryInFlight = false;
+                m_lastQuerySyncWasIdle = false;
+            });
+        }
     }
 
     handleProtocolErrorIfNeeded(text);
@@ -395,6 +404,10 @@ void SerialSession::handleLine(const QString &text) {
     if (m_parser.hasLastBAStatus()) {
         m_lastBAStatus = m_parser.lastBAStatus();
         m_hasLastBAStatus = true;
+    }
+
+    if (m_lastCommand == "BA" && text.startsWith("BA=")) {
+        m_lastQuerySyncWasIdle = (text == "BA=00");
     }
 
     if (m_startupSyncProbePending && text.startsWith("BA=")) {
@@ -436,8 +449,14 @@ void SerialSession::handleLine(const QString &text) {
 
 void SerialSession::handleProtocolErrorIfNeeded(const QString &text) {
     if (text == "ER=01" && m_lastCommand == "BI" && !m_scanRecoveryInFlight) {
-        appendLog("Receiver rejected scan start while busy. Stopping current sync first.");
-        sendPresetStopSync();
+        if (m_lastQuerySyncWasIdle) {
+            appendLog("Receiver rejected scan start after idle sync query. Stopping current scan first.");
+            m_scanRecoveryInFlight = true;
+            sendPresetScanStop();
+        } else {
+            appendLog("Receiver rejected scan start while busy. Stopping current sync first.");
+            sendPresetStopSync();
+        }
         return;
     }
 
@@ -446,6 +465,7 @@ void SerialSession::handleProtocolErrorIfNeeded(const QString &text) {
         QTimer::singleShot(150, this, [this]() {
             sendPresetScanStart();
             m_scanRecoveryInFlight = false;
+            m_lastQuerySyncWasIdle = false;
         });
     }
 }
