@@ -99,8 +99,9 @@ private:
     QString m_pendingSelectedBroadcastId;
     QString m_pendingSyncCommandBroadcastId;
     QString m_lastCommand;
-    QString m_lastPinPromptSignature;
-    QString m_lastAutoSubmittedPinSignature;
+    QString m_pinPromptBroadcastId;
+    QString m_pendingPinBroadcastId;
+    QString m_pendingPin;
     BAStatus m_lastBAStatus;
     bool m_hasLastBAStatus = false;
     bool m_autoScanRequested = false;

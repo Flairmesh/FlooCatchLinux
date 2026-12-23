@@ -89,6 +89,7 @@ void AuracastParser::processBA(const QString &line) {
     const int value = payload.toInt(&numericOk);
 
     if (numericOk && payload.size() == 2 && value == 0) {
+        m_hasLastBAStatus = false;
         clearStreamingFlags();
         m_receiverState = ReceiverState::Idle;
         return;
@@ -117,7 +118,7 @@ void AuracastParser::processBA(const QString &line) {
         return;
     }
 
-    if (status.encryptionState == 1 && status.bisSync == 0) {
+    if (status.needsPin()) {
         markSyncing(status.broadcastId, true);
         m_receiverState = ReceiverState::PinRequest;
         return;

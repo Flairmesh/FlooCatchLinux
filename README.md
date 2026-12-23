@@ -21,7 +21,7 @@ Current implementation includes:
 
 ## Build
 
-### Ubuntu 24 / Linux Mint 22.x
+### Ubuntu 24.04 / Linux Mint 22.x
 
 Install the build dependencies:
 
@@ -45,17 +45,17 @@ Run:
 
 ### Ubuntu 22.04 / Linux Mint 21.x
 
-Linux Mint 21.x is the Ubuntu 22.04-based Mint series. On these systems, install:
+Linux Mint 21.x is based on Ubuntu 22.04. Its stock Qt 6.2 packages are older than the project's Qt 6.4 requirement. For a source build, install Qt 6.4 or newer separately, including Qt Serial Port, and point CMake at its installation prefix:
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake qt6-base-dev qt6-serialport-dev
+sudo apt install build-essential cmake
 ```
 
 Then build and run:
 
 ```bash
-cmake -S . -B build
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/qt6
 cmake --build build
 ./build/FlooCatchLinux
 ```
@@ -71,12 +71,15 @@ LANG=fr_FR.UTF-8 ./build/FlooCatchLinux
 ### Runtime Notes
 
 - `pw-loopback`, `pw-cli`, and `wpctl` should be available on the target Linux system for audio loopback and device routing.
-- The FMA120 should appear as a serial device with identifying metadata containing `FMA120`, `FlooGoo`, or `Flairmesh`.
+- The FMA120 should have `FMA120`, `FlooGoo`, or `Flairmesh` in its port name, description, manufacturer, or USB serial number.
 - On Ubuntu and Mint, users may need the correct USB/serial device permissions depending on their system configuration.
 
-## Packaging Direction
+## Install a release
 
-The intended release targets are:
+Download the x86-64 packages from [GitHub Releases](https://github.com/Flairmesh/FlooCatchLinux/releases). On Ubuntu 24.04 or Linux Mint 22.x, install the `.deb` with APT to resolve dependencies:
 
-- `.deb`
-- `.rpm`
+```bash
+sudo apt install ./floocatchlinux_1.1.0_amd64.deb
+```
+
+Launch **FlooCatch** from the applications menu. The `.deb` requires the Ubuntu 24.04 package baseline and is incompatible with Mint 20.x. The RPM uses Fedora-style dependency names.

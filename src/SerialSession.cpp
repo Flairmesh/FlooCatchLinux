@@ -263,19 +263,17 @@ void SerialSession::selectBroadcast(const QString &broadcastId) {
 
 void SerialSession::submitPinCode(const QString &pin) {
     const QString trimmed = pin.trimmed();
-    if (trimmed.isEmpty()) {
+    if (trimmed.isEmpty() || m_pinPromptBroadcastId.isEmpty()) {
         return;
     }
 
-    if (!m_selectedBroadcastId.isEmpty()) {
-        savePin(m_selectedBroadcastId, trimmed);
-    }
+    m_pendingPinBroadcastId = m_pinPromptBroadcastId;
+    m_pendingPin = trimmed;
+    m_pinPromptBroadcastId.clear();
     sendLine(QString("BE=01,%1").arg(trimmed));
-    emit pinRequestCleared();
 }
 
 void SerialSession::cancelPinEntry() {
-    emit pinRequestCleared();
     sendPresetStopSync();
 }
 
@@ -347,6 +345,9 @@ void SerialSession::resetParsedState() {
     m_autoScanTimer.stop();
     m_selectionTimeoutTimer.stop();
     m_lastQuerySyncWasIdle = false;
+    m_pinPromptBroadcastId.clear();
+    m_pendingPinBroadcastId.clear();
+    m_pendingPin.clear();
     emit pinRequestCleared();
     stopAudioLoop();
     emit stateChanged();
@@ -401,9 +402,9 @@ void SerialSession::handleLine(const QString &text) {
     m_parser.processLine(text);
     applySavedPins();
 
-    if (m_parser.hasLastBAStatus()) {
+    m_hasLastBAStatus = m_parser.hasLastBAStatus();
+    if (m_hasLastBAStatus) {
         m_lastBAStatus = m_parser.lastBAStatus();
-        m_hasLastBAStatus = true;
     }
 
     if (m_lastCommand == "BA" && text.startsWith("BA=")) {
@@ -471,41 +472,50 @@ void SerialSession::handleProtocolErrorIfNeeded(const QString &text) {
 }
 
 void SerialSession::updatePinPromptState(const QString &text) {
-    if (!text.startsWith("BA=") || !m_hasLastBAStatus) {
+    const bool pinCommandRejected = text.startsWith("ER=") && m_lastCommand.startsWith("BE=01,");
+    if (!text.startsWith("BA=") && !pinCommandRejected) {
         return;
     }
 
-    const BAStatus &status = m_lastBAStatus;
-    const bool needsPin = status.paSync == 2 && status.encryptionState == 1 && status.bisSync == 0;
+    const BAStatus status = m_lastBAStatus;
+    const bool needsPin = m_hasLastBAStatus && status.needsPin();
     if (!needsPin) {
-        if (status.encryptionState == 2 || status.bisSync != 0 || status.paSync == 0) {
-            m_lastPinPromptSignature.clear();
-            m_lastAutoSubmittedPinSignature.clear();
+        const bool streaming = m_parser.receiverState() == ReceiverState::Streaming;
+        if (m_hasLastBAStatus && streaming && status.encryptionState == 2 &&
+            status.broadcastId == m_pendingPinBroadcastId && !m_pendingPin.isEmpty()) {
+            savePin(status.broadcastId, m_pendingPin);
+        }
+        if (!m_hasLastBAStatus || status.sourceId == 0 || status.paSync == 0 || streaming) {
+            m_pinPromptBroadcastId.clear();
+            m_pendingPinBroadcastId.clear();
+            m_pendingPin.clear();
             emit pinRequestCleared();
         }
         return;
     }
 
-    const QString signature = QString("%1|%2|%3|%4|%5")
-        .arg(status.broadcastId)
-        .arg(status.sourceId)
-        .arg(status.encryptionState)
-        .arg(status.bisSync)
-        .arg(text);
+    if (m_pinPromptBroadcastId == status.broadcastId) {
+        return;
+    }
 
+    // Another PIN request after submission means the receiver still needs a code.
+    const bool retry = m_pendingPinBroadcastId == status.broadcastId;
     const QString saved = savedPin(status.broadcastId);
-    if (!saved.isEmpty() && m_lastAutoSubmittedPinSignature != signature) {
-        m_lastAutoSubmittedPinSignature = signature;
+    if (retry && !saved.isEmpty() && saved == m_pendingPin) {
+        m_settings.remove(QString("pins/%1").arg(status.broadcastId));
+        applySavedPins();
+    }
+    if (!retry && !status.hasBadCode() && !saved.isEmpty()) {
+        m_pendingPinBroadcastId = status.broadcastId;
+        m_pendingPin = saved;
         appendLog(QString("Using saved PIN for broadcast %1").arg(status.broadcastId));
         sendLine(QString("BE=01,%1").arg(saved));
-        emit pinRequestCleared();
         return;
     }
 
-    if (m_lastPinPromptSignature == signature) {
-        return;
-    }
-    m_lastPinPromptSignature = signature;
+    m_pendingPinBroadcastId.clear();
+    m_pendingPin.clear();
+    m_pinPromptBroadcastId = status.broadcastId;
 
     PinPromptContext context;
     context.id = m_nextPinPromptId++;
@@ -596,7 +606,7 @@ void SerialSession::stopAudioLoop() {
 }
 
 bool SerialSession::shouldKeepAudioLoopRunning() const {
-    return m_hasLastBAStatus && m_lastBAStatus.paSync == 2 && m_lastBAStatus.bisSync != 0;
+    return m_parser.receiverState() == ReceiverState::Streaming;
 }
 
 bool SerialSession::shouldAutoScan() const {
@@ -645,6 +655,11 @@ QString SerialSession::savedPin(const QString &broadcastId) const {
 
 void SerialSession::savePin(const QString &broadcastId, const QString &pin) {
     m_settings.setValue(QString("pins/%1").arg(broadcastId), pin);
+    m_settings.sync();
+    if (m_settings.status() != QSettings::NoError) {
+        appendLog(QString("Failed to persist PIN for broadcast %1").arg(broadcastId));
+        return;
+    }
     for (Broadcast &broadcast : m_parser.mutableBroadcasts()) {
         if (broadcast.broadcastId == broadcastId) {
             broadcast.pin = pin;
@@ -657,7 +672,8 @@ QList<QString> SerialSession::discoverPorts() const {
     QList<QString> result;
     const auto ports = QSerialPortInfo::availablePorts();
     for (const QSerialPortInfo &info : ports) {
-        const QString blob = (info.portName() + " " + info.description() + " " + info.manufacturer()).toLower();
+        const QString blob = (info.portName() + " " + info.description() + " " +
+            info.manufacturer() + " " + info.serialNumber()).toLower();
         if (blob.contains("fma120") || blob.contains("floogoo") || blob.contains("flairmesh")) {
             result.append(info.systemLocation());
         }

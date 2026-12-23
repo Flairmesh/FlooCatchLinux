@@ -20,8 +20,8 @@
 #include <QTextEdit>
 #include <QDesktopServices>
 #include <QEvent>
-#include <QMouseEvent>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -135,7 +135,7 @@ MainWindow::MainWindow(QWidget *parent)
     QHBoxLayout *footerLayout = new QHBoxLayout;
     footerLayout->setSpacing(12);
     QLabel *copyrightLabel = new QLabel(L10n::t("copyright"));
-    QLabel *versionLabel = new QLabel("1.0");
+    QLabel *versionLabel = new QLabel(QStringLiteral(FLOOCATCH_VERSION));
     QLabel *supportLink = new QLabel(QString("<a href=\"https://www.flairmesh.com/Dongle/FMA120.html#receiver\">%1</a>").arg(L10n::t("support")));
     supportLink->setTextFormat(Qt::RichText);
     supportLink->setTextInteractionFlags(Qt::TextBrowserInteraction);
@@ -155,11 +155,6 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_syncSelectedButton, &QPushButton::clicked, m_session, &SerialSession::sendPresetSyncSelected);
     connect(m_stopSyncButton, &QPushButton::clicked, m_session, &SerialSession::sendPresetStopSync);
 
-    connect(m_broadcastList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        m_broadcastList->setCurrentItem(item);
-        m_session->setSelectedBroadcast(item->data(Qt::UserRole).toString());
-        refreshStateUi();
-    });
     auto activateBroadcast = [this](QListWidgetItem *item) {
         if (!item) {
             return;
@@ -168,9 +163,20 @@ MainWindow::MainWindow(QWidget *parent)
         if (broadcastId.isEmpty()) {
             return;
         }
-        m_session->selectBroadcast(broadcastId);
+        // Sync can rebuild the list. Let the view finish dispatching the click first.
+        QMetaObject::invokeMethod(this, [this, broadcastId] {
+            m_session->selectBroadcast(broadcastId);
+            refreshStateUi();
+        }, Qt::QueuedConnection);
     };
-    connect(m_broadcastList, &QListWidget::itemActivated, this, activateBroadcast);
+    connect(m_broadcastList, &QListWidget::itemClicked, this, activateBroadcast);
+    for (const auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+        auto *shortcut = new QShortcut(QKeySequence(key), m_broadcastList);
+        shortcut->setContext(Qt::WidgetShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, activateBroadcast] {
+            activateBroadcast(m_broadcastList->currentItem());
+        });
+    }
 
     connect(m_session, &SerialSession::broadcastsChanged, this, &MainWindow::refreshBroadcastsUi);
     connect(m_session, &SerialSession::stateChanged, this, &MainWindow::refreshStateUi);
@@ -209,9 +215,13 @@ void MainWindow::refreshBroadcastsUi() {
         QListWidgetItem *item = new QListWidgetItem(m_broadcastList);
         item->setData(Qt::UserRole, broadcast.broadcastId);
         QWidget *card = buildBroadcastCard(broadcast);
+        card->setAttribute(Qt::WA_TransparentForMouseEvents);
         item->setSizeHint(card->sizeHint());
         m_broadcastList->addItem(item);
         m_broadcastList->setItemWidget(item, card);
+        if (broadcast.broadcastId == m_session->selectedBroadcastId()) {
+            m_broadcastList->setCurrentItem(item);
+        }
     }
 }
 
@@ -238,35 +248,46 @@ void MainWindow::appendLogLine(const QString &line) {
 }
 
 void MainWindow::requestPin(const PinPromptContext &context) {
-    QDialog dialog(this);
-    dialog.setWindowTitle(L10n::t("pin_required"));
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(L10n::t("pin_required"));
 
-    QVBoxLayout *layout = new QVBoxLayout(&dialog);
+    QVBoxLayout *layout = new QVBoxLayout(dialog);
     const QString broadcastName = context.broadcastName.isEmpty() ? L10n::t("this_broadcast") : context.broadcastName;
-    QLabel *label = new QLabel(L10n::f("enter_pin_for_broadcast_format", broadcastName), &dialog);
-    QLineEdit *pinEdit = new QLineEdit(&dialog);
+    QLabel *label = new QLabel(L10n::f("enter_pin_for_broadcast_format", broadcastName), dialog);
+    QLineEdit *pinEdit = new QLineEdit(dialog);
     pinEdit->setEchoMode(QLineEdit::Password);
 
     layout->addWidget(label);
     layout->addWidget(pinEdit);
 
-    QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     if (QAbstractButton *okButton = buttons->button(QDialogButtonBox::Ok)) {
         okButton->setText(L10n::t("submit"));
+        okButton->setEnabled(false);
+        connect(pinEdit, &QLineEdit::textChanged, okButton, [okButton](const QString &text) {
+            okButton->setEnabled(!text.trimmed().isEmpty());
+        });
     }
     if (QAbstractButton *cancelButton = buttons->button(QDialogButtonBox::Cancel)) {
         cancelButton->setText(L10n::t("cancel"));
     }
     layout->addWidget(buttons);
 
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-
-    if (dialog.exec() == QDialog::Accepted) {
-        m_session->submitPinCode(pinEdit->text());
-    } else {
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::accepted, this, [this, pinEdit] {
+        const QString pin = pinEdit->text();
+        m_session->submitPinCode(pin);
+    });
+    const auto cancelConnection = connect(dialog, &QDialog::rejected, this, [this] {
         m_session->cancelPinEntry();
-    }
+    });
+    connect(m_session, &SerialSession::pinRequestCleared, dialog, [dialog, cancelConnection] {
+        disconnect(cancelConnection);
+        dialog->reject();
+    });
+    dialog->open();
 }
 
 void MainWindow::toggleExpertPanel() {
@@ -285,17 +306,17 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
-    if (watched == m_broadcastList->viewport() && event->type() == QEvent::MouseButtonDblClick) {
-        const auto *mouseEvent = static_cast<QMouseEvent *>(event);
-        if (QListWidgetItem *item = m_broadcastList->itemAt(mouseEvent->pos())) {
-            const QString broadcastId = item->data(Qt::UserRole).toString();
-            if (!broadcastId.isEmpty()) {
-                m_broadcastList->setCurrentItem(item);
-                m_session->setSelectedBroadcast(broadcastId);
-                m_session->selectBroadcast(broadcastId);
-                refreshStateUi();
-                return true;
-            }
+    if (watched == m_broadcastList->viewport()) {
+        if (event->type() == QEvent::MouseButtonDblClick) {
+            m_ignoreDoubleClickRelease = true;
+            return true;
+        }
+        if (event->type() == QEvent::MouseButtonPress) {
+            m_ignoreDoubleClickRelease = false;
+        }
+        if (event->type() == QEvent::MouseButtonRelease && m_ignoreDoubleClickRelease) {
+            m_ignoreDoubleClickRelease = false;
+            return true;
         }
     }
     return QMainWindow::eventFilter(watched, event);

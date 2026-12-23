@@ -30,6 +30,12 @@ struct BAStatus {
     int paSync = 0;
     int encryptionState = 0;
     int bisSync = 0;
+
+    bool hasBadCode() const { return encryptionState == 3; }
+    bool needsPin() const {
+        return sourceId != 0 && paSync == 2 &&
+            (hasBadCode() || (encryptionState == 1 && bisSync == 0));
+    }
 };
 
 struct PinPromptContext {

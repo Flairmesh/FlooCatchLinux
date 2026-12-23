@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(FlooCatchLinux VERSION 1.0.0 LANGUAGES CXX)
+project(FlooCatchLinux VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,6 +25,9 @@ qt_add_executable(FlooCatchLinux
 )
 
 target_include_directories(FlooCatchLinux PRIVATE src)
+target_compile_definitions(FlooCatchLinux PRIVATE
+    FLOOCATCH_VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}"
+)
 
 target_link_libraries(FlooCatchLinux PRIVATE
     Qt6::Core
@@ -60,13 +63,13 @@ set(CPACK_GENERATOR "DEB;RPM")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_DEBIAN_PACKAGE_SECTION sound)
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "pipewire-bin")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "pipewire-bin, wireplumber")
 
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_PACKAGE_LICENSE "MIT")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Multimedia")
 set(CPACK_RPM_PACKAGE_URL "${CPACK_PACKAGE_HOMEPAGE_URL}")
-set(CPACK_RPM_PACKAGE_REQUIRES "pipewire")
+set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase-gui, qt6-qtserialport, pipewire-utils, wireplumber")
 set(CPACK_RPM_PACKAGE_AUTOREQPROV ON)
 
 include(CPack)

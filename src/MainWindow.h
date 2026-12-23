@@ -52,4 +52,5 @@ private:
     QPushButton *m_stopScanButton;
     QPushButton *m_syncSelectedButton;
     QPushButton *m_stopSyncButton;
+    bool m_ignoreDoubleClickRelease = false;
 };
